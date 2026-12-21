@@ -16,7 +16,7 @@ import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.File;
-import java.io.IOException;
+import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -24,7 +24,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -32,7 +31,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 前台服务分段录音：每 60 秒切一个文件，后台常驻，落盘后可由 ACTION_UPLOAD 上传。
+ * 前台服务分段录音：每 60 秒切一个文件，后台常驻。
+ * 增强：能量 VAD（静音整片丢弃）、分片 sidecar JSON、S3 兼容直传 / HTTP POST、上传后可选删除、开机自启。
  * Android 10+ 用 OGG/OPUS 16kbps（约 7MB/小时），旧系统退化为 MPEG_4/AAC 32kbps。
  */
 public class RecorderService extends Service {
@@ -48,16 +48,23 @@ public class RecorderService extends Service {
     private static final String PREFS = "wm";
     private static final String PREF_SENT = "sent_names";
     private static final String PREF_ENDPOINT = "endpoint";
+    private static final int DEFAULT_VAD_THRESHOLD = 1500;
 
     private static volatile boolean sRecording = false;
     private static volatile long sStartedAt = 0L;
     private static volatile String sLastError = "";
     private static volatile String sUploadMsg = "";
+    private static volatile int sDroppedSilent = 0;
 
     private MediaRecorder recorder;
     private PowerManager.WakeLock wakeLock;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int chunkSeq = 0;
+    private File currentFile;
+    private long chunkStartMs = 0L;
+    private int chunkPeak = 0;
+    private boolean chunkHasSpeech = false;
+
     private final Runnable rotateTask = new Runnable() {
         @Override public void run() {
             if (!sRecording) return;
@@ -66,10 +73,27 @@ public class RecorderService extends Service {
         }
     };
 
+    // 每 500ms 采样一次峰值幅度，用于 VAD 判定
+    private final Runnable ampTask = new Runnable() {
+        @Override public void run() {
+            if (!sRecording) return;
+            MediaRecorder mr = recorder;
+            if (mr != null) {
+                try {
+                    int amp = mr.getMaxAmplitude();
+                    if (amp > chunkPeak) chunkPeak = amp;
+                    if (amp >= vadThreshold()) chunkHasSpeech = true;
+                } catch (Exception ignored) {}
+            }
+            handler.postDelayed(this, 500L);
+        }
+    };
+
     public static boolean isRecording() { return sRecording; }
     public static long startedAt() { return sStartedAt; }
     public static String lastError() { return sLastError; }
     public static String uploadMessage() { return sUploadMsg; }
+    public static int droppedSilent() { return sDroppedSilent; }
 
     public static File recordDir(Context ctx) {
         File d = new File(ctx.getFilesDir(), "rec");
@@ -111,10 +135,14 @@ public class RecorderService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         return b.setContentTitle("腕记正在录音")
-                .setContentText("每 60 秒自动切分分片")
+                .setContentText("每 60 秒自动切分，静音片自动丢弃")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setOngoing(true)
                 .build();
+    }
+
+    private int vadThreshold() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getInt("vad_threshold", DEFAULT_VAD_THRESHOLD);
     }
 
     private void startRecording() {
@@ -136,6 +164,7 @@ public class RecorderService extends Service {
         }
         if (startNewRecorder()) {
             handler.postDelayed(rotateTask, CHUNK_MS);
+            handler.postDelayed(ampTask, 500L);
         } else {
             stopRecording(true);
         }
@@ -168,6 +197,10 @@ public class RecorderService extends Service {
             mr.prepare();
             mr.start();
             recorder = mr;
+            currentFile = out;
+            chunkStartMs = System.currentTimeMillis();
+            chunkPeak = 0;
+            chunkHasSpeech = false;
             prune(dir);
             return true;
         } catch (Exception e) {
@@ -186,29 +219,69 @@ public class RecorderService extends Service {
             try { mr.stop(); } catch (Exception e) { Log.w(TAG, "stop failed", e); }
             try { mr.release(); } catch (Exception ignored) {}
         }
+        finalizeChunk();
         if (sRecording) startNewRecorder();
+    }
+
+    private void finalizeChunk() {
+        File f = currentFile;
+        currentFile = null;
+        if (f == null || !f.exists()) return;
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean vadEnabled = sp.getBoolean("vad_enabled", true);
+        if (vadEnabled && !chunkHasSpeech) {
+            // 整片无人声：直接丢弃，省电省空间
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+            sDroppedSilent++;
+            return;
+        }
+        long end = System.currentTimeMillis();
+        String meta = "{\"name\":\"" + f.getName() + "\",\"start\":" + chunkStartMs + ",\"end\":" + end
+                + ",\"durationMs\":" + Math.max(0, end - chunkStartMs)
+                + ",\"peak\":" + chunkPeak + ",\"size\":" + f.length()
+                + ",\"vad\":\"" + (vadEnabled ? "energy" : "off") + "\"}";
+        try (FileOutputStream fos = new FileOutputStream(new File(f.getParentFile(), f.getName() + ".json"))) {
+            fos.write(meta.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Log.w(TAG, "sidecar write failed", e);
+        }
     }
 
     private void prune(File dir) {
         File[] files = dir.listFiles();
-        if (files == null || files.length <= MAX_FILES) return;
-        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        for (int i = 0; i < files.length - MAX_FILES; i++) {
+        if (files == null) return;
+        List<File> audio = new ArrayList<>();
+        for (File f : files) if (isAudio(f)) audio.add(f);
+        if (audio.size() <= MAX_FILES) return;
+        audio.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (int i = 0; i < audio.size() - MAX_FILES; i++) {
+            File f = audio.get(i);
             //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+            f.delete();
+            //noinspection ResultOfMethodCallIgnored
+            new File(f.getParentFile(), f.getName() + ".json").delete();
         }
+    }
+
+    private static boolean isAudio(File f) {
+        if (f == null || !f.isFile()) return false;
+        String n = f.getName();
+        return n.endsWith(".opus") || n.endsWith(".m4a");
     }
 
     private void stopRecording(boolean foreground) {
         boolean was = sRecording;
         sRecording = false;
         handler.removeCallbacks(rotateTask);
+        handler.removeCallbacks(ampTask);
         MediaRecorder mr = recorder;
         recorder = null;
         if (mr != null) {
             try { mr.stop(); } catch (Exception e) { Log.w(TAG, "stop failed", e); }
             try { mr.release(); } catch (Exception ignored) {}
         }
+        finalizeChunk();
         if (wakeLock != null) {
             try { if (wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
             wakeLock = null;
@@ -221,30 +294,57 @@ public class RecorderService extends Service {
         if (foreground && !was) stopSelf();
     }
 
+    private S3Uploader.Config s3Config() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        return new S3Uploader.Config(
+                sp.getString("s3_endpoint", ""),
+                sp.getString("s3_bucket", ""),
+                sp.getString("s3_region", "us-east-1"),
+                sp.getString("s3_ak", ""),
+                sp.getString("s3_sk", ""),
+                sp.getString("s3_prefix", "rec/"));
+    }
+
     private void uploadAll(String endpoint) {
-        if (endpoint == null || endpoint.trim().isEmpty()) {
-            sUploadMsg = "未配置服务端地址";
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        S3Uploader.Config s3 = s3Config();
+        boolean useS3 = s3.valid();
+        if (!useS3 && (endpoint == null || endpoint.trim().isEmpty())) {
+            sUploadMsg = "未配置服务端地址或 S3";
             return;
         }
-        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         Set<String> sent = new HashSet<>(sp.getStringSet(PREF_SENT, new HashSet<>()));
         File[] files = recordDir(this).listFiles();
         if (files == null) { sUploadMsg = "没有分片"; return; }
         List<File> list = new ArrayList<>();
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            if (f.getName().endsWith(".part")) continue;
-            if (!sent.contains(f.getName())) list.add(f);
-        }
+        for (File f : files) if (isAudio(f) && !sent.contains(f.getName())) list.add(f);
         list.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
         if (list.isEmpty()) { sUploadMsg = "没有待传分片"; return; }
+        boolean deleteAfter = sp.getBoolean("delete_after_upload", false);
         int ok = 0, fail = 0;
         for (File f : list) {
-            if (sRecording && isCurrentChunk(f)) continue; // 正在写的分片跳过
-            if (uploadOne(f, endpoint.trim())) {
+            if (isCurrentChunk(f)) continue;
+            boolean success;
+            if (useS3) {
+                success = S3Uploader.upload(s3, f, s3.prefix + f.getName());
+            } else {
+                success = uploadHttp(f, endpoint.trim());
+            }
+            if (success) {
+                File sidecar = new File(f.getParentFile(), f.getName() + ".json");
+                if (sidecar.exists()) {
+                    if (useS3) S3Uploader.upload(s3, sidecar, s3.prefix + sidecar.getName());
+                    else uploadHttp(sidecar, endpoint.trim());
+                }
                 sent.add(f.getName());
-                ok++;
                 sp.edit().putStringSet(PREF_SENT, sent).apply();
+                ok++;
+                if (deleteAfter) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                    //noinspection ResultOfMethodCallIgnored
+                    sidecar.delete();
+                }
             } else {
                 fail++;
                 break;
@@ -258,7 +358,7 @@ public class RecorderService extends Service {
         return System.currentTimeMillis() - f.lastModified() < 2000L;
     }
 
-    private boolean uploadOne(File f, String endpoint) {
+    private boolean uploadHttp(File f, String endpoint) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(endpoint);

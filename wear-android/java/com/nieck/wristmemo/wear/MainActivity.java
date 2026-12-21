@@ -14,15 +14,17 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
 import java.util.Locale;
 
-/** Wear OS / Android 手表端主界面：开始/停止、计时、分片数、上传。 */
+/** Wear OS / Android 手表端主界面：开始/停止、计时、分片数、HTTP/S3 上传、VAD 与开机自启开关。 */
 public class MainActivity extends Activity {
     private static final int REQ_RECORD = 1001;
     private static final int REQ_NOTIFY = 1002;
@@ -31,8 +33,11 @@ public class MainActivity extends Activity {
     private TextView clockView;
     private TextView infoView;
     private EditText endpointView;
+    private EditText s3EndpointView, s3BucketView, s3RegionView, s3AkView, s3SkView;
+    private CheckBox vadBox, bootBox, deleteBox;
     private Button toggleBtn;
     private Button uploadBtn;
+    private SharedPreferences sp;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
@@ -44,17 +49,20 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sp = getSharedPreferences("wm", MODE_PRIVATE);
         setContentView(buildUi());
         requestPermissionsIfNeeded();
     }
 
     private View buildUi() {
-        int pad = dp(12);
+        int pad = dp(10);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.parseColor("#0B0C10"));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(Color.parseColor("#0B0C10"));
+        scroll.addView(root);
 
         statusView = new TextView(this);
         statusView.setText("待机");
@@ -83,15 +91,7 @@ public class MainActivity extends Activity {
         toggleBtn.setOnClickListener(v -> onToggle());
         root.addView(toggleBtn);
 
-        endpointView = new EditText(this);
-        endpointView.setHint("http://192.168.1.10:8787/upload");
-        endpointView.setTextSize(11f);
-        endpointView.setTextColor(Color.WHITE);
-        endpointView.setHintTextColor(Color.parseColor("#5C6270"));
-        endpointView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        endpointView.setSingleLine(true);
-        SharedPreferences sp = getSharedPreferences("wm", MODE_PRIVATE);
-        endpointView.setText(sp.getString("endpoint", ""));
+        endpointView = edit("endpoint", "HTTP 上传地址 http://ip:8787/upload", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         root.addView(endpointView);
 
         uploadBtn = new Button(this);
@@ -100,7 +100,78 @@ public class MainActivity extends Activity {
         uploadBtn.setOnClickListener(v -> onUpload());
         root.addView(uploadBtn);
 
-        return root;
+        vadBox = check("vad_enabled", "VAD 过滤静音片（默认开）", true);
+        root.addView(vadBox);
+        deleteBox = check("delete_after_upload", "上传成功后删除手表分片", false);
+        root.addView(deleteBox);
+        bootBox = check("auto_record", "开机自动继续录音", false);
+        root.addView(bootBox);
+
+        TextView s3title = new TextView(this);
+        s3title.setText("S3 兼容直传（填了则优先于 HTTP）");
+        s3title.setTextColor(Color.parseColor("#8A8F9C"));
+        s3title.setTextSize(11f);
+        s3title.setPadding(0, dp(8), 0, 0);
+        root.addView(s3title);
+
+        s3EndpointView = edit("s3_endpoint", "S3 Endpoint，如 https://s3.cn-north-1.qiniucs.com", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        root.addView(s3EndpointView);
+        s3BucketView = edit("s3_bucket", "Bucket", InputType.TYPE_CLASS_TEXT);
+        root.addView(s3BucketView);
+        s3RegionView = edit("s3_region", "Region（默认 us-east-1）", InputType.TYPE_CLASS_TEXT);
+        root.addView(s3RegionView);
+        s3AkView = edit("s3_ak", "AccessKey", InputType.TYPE_CLASS_TEXT);
+        root.addView(s3AkView);
+        s3SkView = edit("s3_sk", "SecretKey", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(s3SkView);
+        EditText prefixView = edit("s3_prefix", "对象前缀（默认 rec/）", InputType.TYPE_CLASS_TEXT);
+        root.addView(prefixView);
+
+        Button saveBtn = new Button(this);
+        saveBtn.setText("保存配置");
+        saveBtn.setAllCaps(false);
+        saveBtn.setOnClickListener(v -> saveConfig());
+        root.addView(saveBtn);
+
+        return scroll;
+    }
+
+    private EditText edit(String key, String hint, int inputType) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setTextSize(11f);
+        e.setTextColor(Color.WHITE);
+        e.setHintTextColor(Color.parseColor("#5C6270"));
+        e.setInputType(inputType);
+        e.setSingleLine(true);
+        e.setText(sp.getString(key, ""));
+        e.setTag(key);
+        return e;
+    }
+
+    private CheckBox check(String key, String label, boolean def) {
+        CheckBox c = new CheckBox(this);
+        c.setText(label);
+        c.setTextColor(Color.parseColor("#CFD4DF"));
+        c.setTextSize(11f);
+        c.setChecked(sp.getBoolean(key, def));
+        c.setOnCheckedChangeListener((b, v) -> sp.edit().putBoolean(key, v).apply());
+        return c;
+    }
+
+    private void saveConfig() {
+        SharedPreferences.Editor ed = sp.edit();
+        ed.putString("endpoint", endpointView.getText().toString().trim());
+        ed.putString("s3_endpoint", s3EndpointView.getText().toString().trim());
+        ed.putString("s3_bucket", s3BucketView.getText().toString().trim());
+        ed.putString("s3_region", s3RegionView.getText().toString().trim());
+        ed.putString("s3_ak", s3AkView.getText().toString().trim());
+        ed.putString("s3_sk", s3SkView.getText().toString());
+        ed.putBoolean("vad_enabled", vadBox.isChecked());
+        ed.putBoolean("delete_after_upload", deleteBox.isChecked());
+        ed.putBoolean("auto_record", bootBox.isChecked());
+        ed.apply();
+        Toast.makeText(this, "配置已保存", Toast.LENGTH_SHORT).show();
     }
 
     private void requestPermissionsIfNeeded() {
@@ -121,6 +192,7 @@ public class MainActivity extends Activity {
     }
 
     private void onToggle() {
+        saveConfig();
         boolean recording = RecorderService.isRecording();
         Intent i = new Intent(this, RecorderService.class);
         i.setAction(recording ? RecorderService.ACTION_STOP : RecorderService.ACTION_START);
@@ -136,17 +208,22 @@ public class MainActivity extends Activity {
     }
 
     private void onUpload() {
+        saveConfig();
         String endpoint = endpointView.getText().toString().trim();
-        if (!endpoint.startsWith("http://") && !endpoint.startsWith("https://")) {
-            Toast.makeText(this, "先填写服务端地址", Toast.LENGTH_SHORT).show();
+        String s3e = s3EndpointView.getText().toString().trim();
+        String s3b = s3BucketView.getText().toString().trim();
+        String s3a = s3AkView.getText().toString().trim();
+        String s3s = s3SkView.getText().toString();
+        boolean s3ok = !s3e.isEmpty() && !s3b.isEmpty() && !s3a.isEmpty() && !s3s.isEmpty();
+        if (!s3ok && !endpoint.startsWith("http")) {
+            Toast.makeText(this, "先填写 HTTP 地址或完整 S3 配置", Toast.LENGTH_SHORT).show();
             return;
         }
-        getSharedPreferences("wm", MODE_PRIVATE).edit().putString("endpoint", endpoint).apply();
         Intent i = new Intent(this, RecorderService.class);
         i.setAction(RecorderService.ACTION_UPLOAD);
         i.putExtra(RecorderService.EXTRA_ENDPOINT, endpoint);
         startService(i);
-        Toast.makeText(this, "开始上传…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, s3ok ? "S3 上传中…" : "开始上传…", Toast.LENGTH_SHORT).show();
     }
 
     private void updateUi() {
@@ -170,7 +247,7 @@ public class MainActivity extends Activity {
         }
         String err = RecorderService.lastError();
         String msg = RecorderService.uploadMessage();
-        infoView.setText("分片 " + total + " · 待传 " + pending
+        infoView.setText("分片 " + total + " · 待传 " + pending + " · 静音丢弃 " + RecorderService.droppedSilent()
                 + (msg != null && !msg.isEmpty() ? " · " + msg : "")
                 + (err != null && !err.isEmpty() ? " · " + err : ""));
     }

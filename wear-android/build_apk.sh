@@ -23,7 +23,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$DIST"
   --manifest AndroidManifest.xml \
   --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 1 --version-name 0.1.0 \
+  --version-code 2 --version-name 0.2.0 \
   -o "$OUT/base.apk" "$OUT/res.zip"
 
 # 2. 编译 Java
@@ -45,6 +45,6 @@ if [ ! -f "$KS" ]; then
     -dname "CN=WristMemo Debug,O=WristMemo,C=CN" >/dev/null 2>&1
 fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
-  --out "$DIST/wrist-memo-wear-0.1.0.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --print-certs "$DIST/wrist-memo-wear-0.1.0.apk" | head -3
-echo "APK: $DIST/wrist-memo-wear-0.1.0.apk"
+  --out "$DIST/wrist-memo-wear-0.2.0.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --print-certs "$DIST/wrist-memo-wear-0.2.0.apk" | head -3
+echo "APK: $DIST/wrist-memo-wear-0.2.0.apk"

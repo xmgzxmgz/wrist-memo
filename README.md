@@ -54,3 +54,13 @@ python3 server/server.py            # 0.0.0.0:8787，落盘 server/data/*.opus
 cd wear-android && ./build_apk.sh   # 产物写入 ../dist/wrist-memo-wear-0.1.0.apk
 adb install -r dist/wrist-memo-wear-0.1.0.apk
 ```
+
+
+## v0.2.0 新增（Wear OS APK）
+
+- **能量 VAD**：录音时每 500ms 采样 `MediaRecorder.getMaxAmplitude()`，整片 60 秒无人声（峰值 < 阈值，默认 1500）直接丢弃；可在界面开关，阈值通过 `wm` SharedPreferences 的 `vad_threshold` 调。
+- **sidecar JSON**：每个保留分片生成 `<name>.json`（start/end/durationMs/peak/size/vad），与音频一起上传。
+- **S3 兼容直传**：填 Endpoint/Bucket/Region/AK/SK/Prefix 后优先走 S3 AWS SigV4 PUT（七牛 Kodo、阿里云 OSS S3 兼容、MinIO、R2 等）；未填则走 HTTP POST `server/server.py`。
+- **上传后删除**：可选，成功后删除手表分片与 sidecar。
+- **开机自启**：`BootReceiver` 监听 `BOOT_COMPLETED`，勾选「开机自动继续录音」后重启自动恢复（Android 14+ 后台启动麦克风前台服务可能被系统拒绝，失败时需手动打开 App）。
+- 调研与同类项目评估见 [docs/RELATED_PROJECTS.md](docs/RELATED_PROJECTS.md)（含 REDMI Watch 6 为何只能走表盘路线）。

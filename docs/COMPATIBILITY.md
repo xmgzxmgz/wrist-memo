@@ -4,7 +4,7 @@
 
 | 产物 | 系统 | 安装方式 |
 |---|---|---|
-| `dist/wrist-memo-wear-0.1.0.apk` | **Wear OS 2+**、可侧载 APK 的 Android 手表（Android 8.0 / API 26+） | `adb install -r` 或手表端文件管理器安装 |
+| `dist/wrist-memo-wear-0.2.0.apk` | **Wear OS 2+**、可侧载 APK 的 Android 手表（Android 8.0 / API 26+） | `adb install -r` 或手表端文件管理器安装 |
 | `wrist-memo/dist/com.nieck.wristmemo.release.0.1.0.rpk` | **小米 Vela / 澎湃 OS 手表** | AstroBox → 安装快应用 |
 
 ## 覆盖范围
@@ -24,7 +24,8 @@
 
 ## Wear OS APK 功能
 
-- 主界面：状态、计时、分片数、服务端地址、开始/停止、上传待传分片。
+- 主界面：状态、计时、分片数、HTTP/S3 配置、VAD/上传后删除/开机自启开关、开始/停止、上传待传分片。
+- 能量 VAD 丢弃静音整片；分片附 sidecar JSON；S3 兼容直传（SigV4）；上传后可删；开机自启。
 - 前台服务 `RecorderService`（`foregroundServiceType="microphone"`）+ `PARTIAL_WAKE_LOCK`。
 - 每 60 秒切一片，自动续录；最多保留 240 片（约 4 小时）循环删旧。
 - Android 10+：`OGG + OPUS`，16kHz 单声道 16kbps（约 7MB/小时）；Android 8/9：`MPEG_4 + AAC` 32kbps。
@@ -33,7 +34,7 @@
 ## 构建
 
 ```bash
-cd wear-android && ./build_apk.sh      # 产物: ../dist/wrist-memo-wear-0.1.0.apk
+cd wear-android && ./build_apk.sh      # 产物: ../dist/wrist-memo-wear-0.2.0.apk
 ```
 
 脚本只用 Android SDK build-tools（aapt2 / javac / d8 / zipalign / apksigner），不依赖 Gradle；需要 JDK 17+ 与 `platforms/android-34`、`build-tools/34.0.0`。
