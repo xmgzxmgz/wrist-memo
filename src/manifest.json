@@ -1,0 +1,66 @@
+{
+  "package": "com.nieck.wristmemo",
+  "name": "腕记",
+  "icon": "/common/images/icon.png",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "minPlatformVersion": 1000,
+  "minAPILevel": 1,
+  "deviceTypeList": [
+    "watch"
+  ],
+  "features": [
+    {
+      "name": "system.record"
+    },
+    {
+      "name": "system.file"
+    },
+    {
+      "name": "system.fetch"
+    },
+    {
+      "name": "system.storage"
+    },
+    {
+      "name": "system.resident"
+    },
+    {
+      "name": "system.prompt"
+    },
+    {
+      "name": "system.device"
+    },
+    {
+      "name": "system.app"
+    },
+    {
+      "name": "system.router"
+    }
+  ],
+  "config": {
+    "logLevel": "info",
+    "designWidth": 480,
+    "background": {
+      "features": [
+        "system.record"
+      ]
+    }
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {
+        "component": "index",
+        "path": "/"
+      },
+      "pages/files": {
+        "component": "files",
+        "path": "/files"
+      }
+    }
+  },
+  "display": {
+    "backgroundColor": "#0B0C10"
+  }
+}

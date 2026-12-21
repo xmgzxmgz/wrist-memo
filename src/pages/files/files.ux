@@ -1,0 +1,249 @@
+<template>
+  <div class="page">
+    <div class="head">
+      <text class="title">录音分片</text>
+      <text class="sub">{{chunks.length}} 片 · {{pending}} 待上传</text>
+    </div>
+
+    <div class="endpoint">
+      <input class="input" type="text" placeholder="http://192.168.1.10:8787/upload"
+             value="{{endpoint}}" onchange="onEndpoint" />
+    </div>
+
+    <div class="actions">
+      <div class="btn btn-primary" onclick="uploadAll">
+        <text class="btn-text">{{busy ? '上传中…' : '上传待传分片'}}</text>
+      </div>
+      <div class="btn btn-ghost" onclick="clearAll">
+        <text class="btn-text ghost">清空全部</text>
+      </div>
+      <div class="btn btn-ghost" onclick="goBack">
+        <text class="btn-text ghost">返回</text>
+      </div>
+    </div>
+
+    <scroll class="list">
+      <div class="row" for="{{chunks}}" onclick="removeOne($item)">
+        <text class="row-name">{{$item.name}}</text>
+        <text class="row-state {{$item.sent ? 'sent' : 'unsent'}}">{{$item.sent ? '已传' : '待传'}}</text>
+      </div>
+      <text class="empty" if="{{chunks.length === 0}}">还没有录音分片</text>
+    </scroll>
+  </div>
+</template>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  padding: 20px 22px;
+  background-color: #0b0c10;
+}
+.head {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.title {
+  font-size: 32px;
+  font-weight: bold;
+  color: #ffffff;
+}
+.sub {
+  font-size: 20px;
+  color: #7c8391;
+}
+.endpoint {
+  margin-top: 10px;
+}
+.input {
+  height: 56px;
+  font-size: 20px;
+  color: #cfd4df;
+  background-color: #1a1d24;
+  border-radius: 12px;
+  padding: 0 14px;
+}
+.actions {
+  margin-top: 12px;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.btn {
+  height: 60px;
+  border-radius: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 22px;
+  margin: 6px 8px 6px 0;
+}
+.btn-primary {
+  background-color: #ff8a00;
+}
+.btn-ghost {
+  background-color: #1c1f27;
+}
+.btn-text {
+  font-size: 24px;
+  color: #0b0c10;
+  font-weight: bold;
+}
+.ghost {
+  color: #aab0bd;
+  font-weight: normal;
+}
+.list {
+  flex: 1;
+  margin-top: 10px;
+}
+.row {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 12px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background-color: #151820;
+}
+.row-name {
+  font-size: 20px;
+  color: #d5dae4;
+}
+.row-state {
+  font-size: 20px;
+}
+.sent {
+  color: #4ade80;
+}
+.unsent {
+  color: #ff8a00;
+}
+.empty {
+  margin-top: 40px;
+  font-size: 24px;
+  color: #5c6270;
+  text-align: center;
+}
+</style>
+
+<script>
+import router from '@system.router'
+import file from '@system.file'
+import fetch from '@system.fetch'
+import { loadChunks, saveChunks, loadEndpoint, saveEndpoint, toast } from '../../app.ux'
+import { stop, isRecording } from '../../common/scripts/recorder.js'
+
+export default {
+  data: {
+    chunks: [],
+    endpoint: '',
+    busy: false,
+    pending: 0
+  },
+  onInit () {
+    this.reload()
+    loadEndpoint().then(url => {
+      if (url) this.endpoint = url
+      else this.endpoint = 'http://192.168.1.10:8787/upload'
+    })
+  },
+  onShow () {
+    this.reload()
+  },
+  reload () {
+    loadChunks().then(list => {
+      this.chunks = list.slice().reverse()
+      this.pending = list.filter(x => !x.sent).length
+      this._list = list
+    })
+  },
+  onEndpoint (e) {
+    const url = (e && e.value ? e.value : this.endpoint || '').trim()
+    this.endpoint = url
+    saveEndpoint(url)
+  },
+  goBack () {
+    router.back()
+  },
+  removeOne (item) {
+    if (!item || !item.id) return
+    file.delete({ uri: item.uri, success: () => {}, fail: () => {} })
+    const list = (this._list || []).filter(x => x.id !== item.id)
+    saveChunks(list).then(() => this.reload())
+  },
+  clearAll () {
+    if (isRecording()) stop()
+    const list = this._list || []
+    list.forEach(x => {
+      file.delete({ uri: x.uri, success: () => {}, fail: () => {} })
+    })
+    saveChunks([]).then(() => {
+      toast('已清空')
+      this.reload()
+    })
+  },
+  readBuffer (uri) {
+    return new Promise((resolve, reject) => {
+      file.readArrayBuffer({
+        uri: uri,
+        success: d => resolve(d.buffer),
+        fail: (msg, code) => reject(new Error('read fail ' + code))
+      })
+    })
+  },
+  uploadOne (item, url) {
+    return this.readBuffer(item.uri).then(buf => new Promise((resolve, reject) => {
+      fetch.fetch({
+        url: url,
+        method: 'POST',
+        header: {
+          'Content-Type': 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(item.name),
+          'X-Chunk-Id': item.id
+        },
+        data: buf,
+        responseType: 'text',
+        success: res => {
+          if (res.code >= 200 && res.code < 300) resolve(res)
+          else reject(new Error('http ' + res.code))
+        },
+        fail: (data, code) => reject(new Error('fetch fail ' + code))
+      })
+    }))
+  },
+  async uploadAll () {
+    if (this.busy) return
+    const url = (this.endpoint || '').trim()
+    if (!/^https?:\/\//.test(url)) {
+      toast('先填写服务端地址')
+      return
+    }
+    const list = this._list || []
+    const targets = list.filter(x => !x.sent)
+    if (!targets.length) {
+      toast('没有待上传分片')
+      return
+    }
+    this.busy = true
+    let ok = 0
+    let fail = 0
+    for (let i = 0; i < targets.length; i++) {
+      const item = targets[i]
+      try {
+        await this.uploadOne(item, url)
+        item.sent = true
+        ok++
+        await saveChunks(list)
+      } catch (e) {
+        console.error('upload error', item.name, e)
+        fail++
+        break
+      }
+    }
+    this.busy = false
+    this.reload()
+    toast('上传成功 ' + ok + (fail ? '，中断于失败项' : ''))
+  }
+}
+</script>

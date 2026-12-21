@@ -1,0 +1,19 @@
+{
+  "name": "wrist-memo",
+  "version": "1.0.0",
+  "description": "腕记：REDMI Watch 6 / 小米 Vela 手表分段录音 + 上传 + AI 纪要原型",
+  "main": "index.js",
+  "scripts": {
+    "build": "aiot build",
+    "release": "aiot release",
+    "server": "python3 server/server.py",
+    "test": "echo \"no unit tests\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "aiot-toolkit": "^2.0.5"
+  }
+}

@@ -1,0 +1,155 @@
+<template>
+  <div class="page">
+    <div class="status">
+      <text class="status-text {{supported ? 'ok' : 'bad'}}">{{supported ? (recording ? '正在录音' : '待机') : '设备不支持录音接口'}}</text>
+      <text class="sub">{{hint}}</text>
+    </div>
+
+    <div class="clock">
+      <text class="clock-text">{{clock}}</text>
+    </div>
+
+    <div class="btn {{recording ? 'btn-stop' : 'btn-start'}}" onclick="onToggle">
+      <text class="btn-text">{{recording ? '停止' : '开始录音'}}</text>
+    </div>
+
+    <div class="foot">
+      <div class="chip" onclick="goFiles">
+        <text class="chip-text">分片 {{chunkCount}} · 管理</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28px 24px 24px 24px;
+  background-color: #0b0c10;
+}
+.status {
+  flex-direction: column;
+  align-items: center;
+}
+.status-text {
+  font-size: 30px;
+  font-weight: bold;
+  color: #8a8f9c;
+}
+.ok {
+  color: #ff8a00;
+}
+.bad {
+  color: #ff4d4f;
+}
+.sub {
+  margin-top: 6px;
+  font-size: 20px;
+  color: #5c6270;
+}
+.clock {
+  align-items: center;
+  justify-content: center;
+}
+.clock-text {
+  font-size: 84px;
+  font-weight: bold;
+  color: #ffffff;
+}
+.btn {
+  width: 260px;
+  height: 84px;
+  border-radius: 42px;
+  align-items: center;
+  justify-content: center;
+}
+.btn-start {
+  background-color: #ff8a00;
+}
+.btn-stop {
+  background-color: #e5484d;
+}
+.btn-text {
+  font-size: 34px;
+  font-weight: bold;
+  color: #0b0c10;
+}
+.foot {
+  flex-direction: row;
+  justify-content: center;
+}
+.chip {
+  padding: 10px 24px;
+  border-radius: 28px;
+  background-color: #1c1f27;
+}
+.chip-text {
+  font-size: 22px;
+  color: #aab0bd;
+}
+</style>
+
+<script>
+import router from '@system.router'
+import { subscribe, getState, loadChunks, toast } from '../../app.ux'
+import { start, stop, isRecording } from '../../common/scripts/recorder.js'
+
+function fmt (sec) {
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  const p = n => (n < 10 ? '0' + n : '' + n)
+  return p(h) + ':' + p(m) + ':' + p(s)
+}
+
+export default {
+  data: {
+    recording: false,
+    clock: '00:00:00',
+    chunkCount: 0,
+    supported: true,
+    hint: '每 60 秒切一片 opus'
+  },
+  onInit () {
+    this.off = subscribe(s => {
+      this.recording = s.recording
+      this.clock = fmt(s.elapsed)
+      this.chunkCount = s.chunks
+      this.supported = s.supported
+      if (s.lastError) this.hint = s.lastError
+    })
+    this.refreshCount()
+  },
+  onShow () {
+    const s = getState()
+    this.recording = s.recording
+    this.clock = fmt(s.elapsed)
+    this.supported = s.supported
+    this.refreshCount()
+  },
+  onDestroy () {
+    if (this.off) this.off()
+  },
+  refreshCount () {
+    loadChunks().then(list => { this.chunkCount = list.length })
+  },
+  onToggle () {
+    if (!this.supported) {
+      toast('本机未开放 system.record 接口')
+      return
+    }
+    if (isRecording()) {
+      stop()
+    } else {
+      start()
+    }
+  },
+  goFiles () {
+    router.push({ uri: '/files' })
+  }
+}
+</script>

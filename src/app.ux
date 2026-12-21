@@ -1,0 +1,89 @@
+<script>
+import storage from '@system.storage'
+import prompt from '@system.prompt'
+
+// 极简事件总线：页面与后台录音服务解耦
+const listeners = []
+let state = {
+  recording: false,
+  elapsed: 0,        // 本轮连续录音秒数
+  chunks: 0,         // 本轮已落盘分片数
+  lastError: '',
+  supported: true
+}
+
+export function getState () {
+  return Object.assign({}, state)
+}
+
+export function setState (patch) {
+  state = Object.assign({}, state, patch)
+  listeners.forEach(fn => {
+    try { fn(getState()) } catch (e) { console.error('listener error', e) }
+  })
+}
+
+export function subscribe (fn) {
+  listeners.push(fn)
+  return function () {
+    const i = listeners.indexOf(fn)
+    if (i >= 0) listeners.splice(i, 1)
+  }
+}
+
+// 分片元数据持久化： [{ id, uri, name, ts, duration, size, sent }]
+const META_KEY = 'wm_chunks'
+const ENDPOINT_KEY = 'wm_endpoint'
+
+export function loadChunks () {
+  return new Promise(resolve => {
+    storage.get({
+      key: META_KEY,
+      success: data => {
+        try { resolve(JSON.parse(data || '[]')) } catch (e) { resolve([]) }
+      },
+      fail: () => resolve([])
+    })
+  })
+}
+
+export function saveChunks (list) {
+  return new Promise(resolve => {
+    storage.set({
+      key: META_KEY,
+      value: JSON.stringify(list || []),
+      success: () => resolve(true),
+      fail: () => resolve(false)
+    })
+  })
+}
+
+export function loadEndpoint () {
+  return new Promise(resolve => {
+    storage.get({
+      key: ENDPOINT_KEY,
+      success: data => resolve(data || ''),
+      fail: () => resolve('')
+    })
+  })
+}
+
+export function saveEndpoint (url) {
+  return new Promise(resolve => {
+    storage.set({ key: ENDPOINT_KEY, value: url || '', success: () => resolve(true), fail: () => resolve(false) })
+  })
+}
+
+export function toast (message) {
+  prompt.showToast({ message, duration: 2000, gravity: 'bottom' })
+}
+
+export default {
+  onCreate () {
+    console.info('腕记 onCreate')
+  },
+  onDestroy () {
+    console.info('腕记 onDestroy')
+  }
+}
+</script>
