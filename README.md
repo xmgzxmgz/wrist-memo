@@ -44,3 +44,13 @@ python3 server/server.py            # 0.0.0.0:8787，落盘 server/data/*.opus
 - 已确认 RW6 支持 `system.fetch`（官方明细），`system.file` / `system.storage` / `system.resident` 用于本地队列与后台常驻。
 - 存储上限约 512MB，`MAX_CHUNKS=240`（约 4 小时/天）自动循环删旧片。
 - 快应用槽位有限（约 10 个）；自签 rpk 部分机型/固件可能拒装，必要时用 debug 版或社区签名。
+
+
+## Android / Wear OS 版本
+
+仓库同时提供 Wear OS / Android 手表 APK（`wear-android/`，产物 `dist/wrist-memo-wear-0.1.0.apk`），覆盖三星 Galaxy Watch、Pixel Watch、OnePlus Watch、TicWatch、小米 Watch 2 等 Wear OS 机型；多生态适配矩阵见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
+
+```bash
+cd wear-android && ./build_apk.sh   # 产物写入 ../dist/wrist-memo-wear-0.1.0.apk
+adb install -r dist/wrist-memo-wear-0.1.0.apk
+```

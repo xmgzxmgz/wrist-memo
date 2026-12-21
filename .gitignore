@@ -6,3 +6,5 @@ server/data/
 server/**/__pycache__/
 .DS_Store
 *.log
+wear-android/build/
+*.idsig
